@@ -20,6 +20,10 @@ The additive migration in `supabase/migrations/20261229141705_business_operation
 
 The connected Supabase project is `dhanishthaa's Invoice Project` (`jsrskcoarlkxxtfbozpg`). The migration is intended for that project and does not drop existing tables or data. Admin access is gated by the existing active `admin_profiles` or `owner_access` rows. If no active admin mapping exists for the owner's Supabase Auth account, add it through a trusted administrative channel; do not make signup automatically grant admin rights.
 
+## Security status
+
+See the [security implementation status](docs/security/SECURITY_STATUS.md) and [verified RLS policy matrix](docs/security/RLS_POLICY_MATRIX.md). They distinguish controls verified in the live project from items that still require staging tests or provider-side configuration.
+
 ## Existing invoice generator
 
 `legacy/Calculatorrr/` preserves the supplied ZIP build, including its ISTH-branded invoice template, fonts, logo, PDF assets, and original compiled React/Vite bundles. The ZIP contained only compiled assets, not source code. Its key existing behaviors were reviewed: B2B/D2C price selection, catalogue editing, owner sign-in, invoice history, UPI QR, and a branded PDF limited to ten line items. The new app reuses the branding assets and offers the transactional data path; the legacy build remains available for reference and continuity.
