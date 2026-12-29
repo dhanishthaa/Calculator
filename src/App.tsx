@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import { Activity, ArrowDownRight, ArrowUpRight, Boxes, CircleDollarSign, FileText, LayoutDashboard, LogOut, PackagePlus, ReceiptText, RefreshCw, Search, ShoppingBag, Users, WalletCards } from 'lucide-react'
+import { Activity, ArrowDownRight, ArrowUpRight, Boxes, CircleDollarSign, Eye, EyeOff, FileText, LayoutDashboard, LogOut, PackagePlus, ReceiptText, RefreshCw, Search, ShoppingBag, Users, WalletCards } from 'lucide-react'
 import type { Session } from '@supabase/supabase-js'
 import { allocateOrderDiscount, discountAmount, formatINR, parseRupees, type DiscountKind } from './lib/money'
+import { summarizeProfit } from './lib/overview'
 import { isSupabaseConfigured, supabase } from './lib/supabase'
 
 type Page = 'overview' | 'inventory' | 'billing' | 'sales' | 'expenses' | 'customers'
@@ -27,6 +28,7 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [page, setPage] = useState<Page>('overview')
   const [notice, setNotice] = useState('')
   const [search, setSearch] = useState('')
@@ -86,7 +88,7 @@ export default function App() {
 
   if (!isSupabaseConfigured) return <SetupScreen />
   if (!authReady) return <div className="center-screen"><span className="spinner" />Connecting to ISTH workspace…</div>
-  if (!session) return <main className="login-page"><div className="login-card"><Brand /><p className="eyebrow">OWNER WORKSPACE</p><h1>Welcome back</h1><p className="muted">Sign in with your ISTH Supabase account to continue.</p><form onSubmit={signIn} className="stack"><label>Email address<input type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} /></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /></label>{authError && <p className="error">{authError}</p>}<button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'}</button></form><p className="fine-print">Access is restricted by database-level ISTH administrator policies.</p></div></main>
+  if (!session) return <main className="login-page"><div className="login-card"><Brand /><p className="eyebrow">OWNER WORKSPACE</p><h1>Welcome back</h1><p className="muted">Sign in with your ISTH Supabase account to continue.</p><form onSubmit={signIn} className="stack"><label>Email address<input type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} /></label><label>Password<span className="password-field"><input type={showPassword ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} /><button type="button" className="password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} onClick={() => setShowPassword(value => !value)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>{authError && <p className="error">{authError}</p>}<button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in securely'}</button></form><p className="fine-print">Access is restricted by database-level ISTH administrator policies.</p></div></main>
   if (!authorized) return <main className="center-screen"><div className="notice-card"><Brand /><h1>Workspace access not configured</h1><p>Your account is signed in, but it is not mapped to an active row in <code>admin_profiles</code> or <code>owner_access</code>. An existing project administrator must grant access securely.</p><button className="secondary" onClick={() => supabase?.auth.signOut()}>Sign out</button></div></main>
 
   return <div className="app-shell">
@@ -99,7 +101,7 @@ export default function App() {
       {page === 'sales' && <Sales invoices={invoices} search={search} setSearch={setSearch} />}
       {page === 'expenses' && <Expenses expenses={expenses} refresh={refresh} notice={setNotice} />}
       {page === 'customers' && <Customers customers={customers} invoices={invoices} search={search} setSearch={setSearch} />}
-      <footer className="app-footer"><span>ISTH · BUSINESS MANAGEMENT</span><span>Asia/Kolkata · INR · Weighted-average costing</span></footer>
+      <footer className="app-footer"><span>ISTH · BUSINESS MANAGEMENT</span></footer>
     </main>
   </div>
 }
@@ -110,17 +112,17 @@ function Metric({ label, value, detail, icon: Icon, tone = '' }: {label:string;v
 
 function Overview({ invoices, expenses, variants }: { invoices:Invoice[]; expenses:Expense[]; variants:Variant[] }) {
   const netSales = invoices.reduce((s, x) => s + x.grand_total_paise, 0)
-  const cogs = invoices.reduce((s, x) => s + (x.cogs_paise || 0), 0)
+  const profitSummary = summarizeProfit(invoices)
   const opEx = expenses.reduce((s, x) => s + x.amount_paise, 0)
-  const gross = invoices.reduce((s, x) => s + (x.gross_profit_paise || x.grand_total_paise - x.cogs_paise), 0)
-  const net = gross - opEx
+  const net = profitSummary.grossProfitPaise - opEx
   const inventoryValue = variants.reduce((s, v) => s + v.quantity_on_hand * v.average_cost_paise, 0)
   const receivables = invoices.reduce((s, x) => s + Math.max(0, x.grand_total_paise - x.amount_paid_paise), 0)
   const lowStock = variants.filter(v => v.quantity_on_hand <= v.reorder_level).length
   const bars = useMemo(() => [...invoices].slice(0, 7).reverse(), [invoices])
   const max = Math.max(1, ...bars.map(i => i.grand_total_paise))
-  return <><div className="welcome-row"><div><h2>Business at a glance</h2><p className="muted">Live totals from saved ISTH transactions. Invoice list is limited to the latest 2,000 records.</p></div><span className="live-pill"><span className="status-dot" /> LIVE DATA</span></div>
-    <section className="metrics-grid"><Metric label="Net sales" value={formatINR(netSales)} detail={`${invoices.length} finalized invoices`} icon={CircleDollarSign} tone="amber" /><Metric label="Gross profit" value={formatINR(gross)} detail={`COGS ${formatINR(cogs)}`} icon={ArrowUpRight} tone="green" /><Metric label="Net operating result" value={formatINR(net)} detail={`Expenses ${formatINR(opEx)}`} icon={ArrowDownRight} tone={net < 0 ? 'red' : 'green'} /><Metric label="Inventory at cost" value={formatINR(inventoryValue)} detail={`${variants.reduce((s,v)=>s+v.quantity_on_hand,0)} units on hand`} icon={Boxes} tone="blue" /><Metric label="Receivables" value={formatINR(receivables)} detail="Finalized bills less recorded payments" icon={WalletCards} tone="amber" /><Metric label="Reorder attention" value={String(lowStock)} detail="At or below configured threshold" icon={PackagePlus} tone={lowStock ? 'red' : 'green'} /></section>
+  return <><div className="welcome-row"><div><h2>Business at a glance</h2><p className="muted">Totals include invoices already saved in this workspace. Invoice list is limited to the latest 2,000 records.</p></div><span className="live-pill"><span className="status-dot" /> LIVE DATA</span></div>
+    {profitSummary.incompleteInvoiceCount > 0 && <div className="notice profit-warning" role="status"><span>{profitSummary.incompleteInvoiceCount} existing invoice{profitSummary.incompleteInvoiceCount === 1 ? '' : 's'} have no recorded inventory cost. Sales include these saved records, but profit is unavailable until their cost basis is verified.</span></div>}
+    <section className="metrics-grid"><Metric label="Net sales" value={formatINR(netSales)} detail={`${invoices.length} saved finalized invoices`} icon={CircleDollarSign} tone="amber" /><Metric label="Gross profit" value={profitSummary.isComplete ? formatINR(profitSummary.grossProfitPaise) : 'Unavailable'} detail={profitSummary.isComplete ? `COGS ${formatINR(profitSummary.cogsPaise)}` : `Cost missing for ${profitSummary.incompleteInvoiceCount} invoice${profitSummary.incompleteInvoiceCount === 1 ? '' : 's'}`} icon={ArrowUpRight} tone={profitSummary.isComplete ? 'green' : ''} /><Metric label="Net operating result" value={profitSummary.isComplete ? formatINR(net) : 'Unavailable'} detail={profitSummary.isComplete ? `Expenses ${formatINR(opEx)}` : 'Profit cannot be confirmed'} icon={ArrowDownRight} tone={!profitSummary.isComplete ? '' : net < 0 ? 'red' : 'green'} /><Metric label="Inventory at cost" value={formatINR(inventoryValue)} detail={`${variants.reduce((s,v)=>s+v.quantity_on_hand,0)} units on hand`} icon={Boxes} tone="blue" /><Metric label="Receivables" value={formatINR(receivables)} detail="Finalized bills less recorded payments" icon={WalletCards} tone="amber" /><Metric label="Reorder attention" value={String(lowStock)} detail="At or below configured threshold" icon={PackagePlus} tone={lowStock ? 'red' : 'green'} /></section>
     <section className="dashboard-grid"><div className="panel"><div className="panel-head"><div><h3>Recent sales</h3><p>Latest finalized invoices</p></div><FileText size={18} /></div>{bars.length ? <div className="sales-bars">{bars.map(i => <div className="sale-bar-row" key={i.id}><span>{humanDate(i.invoice_date)}</span><div className="bar-track"><i style={{ width: `${Math.max(3, i.grand_total_paise / max * 100)}%` }} /></div><b>{formatINR(i.grand_total_paise)}</b></div>)}</div> : <Empty text="No finalized invoices yet. Complete a bill to see sales here." />}</div>
       <div className="panel"><div className="panel-head"><div><h3>Stock watch</h3><p>Variants at or below reorder level</p></div><Boxes size={18} /></div>{variants.filter(v => v.quantity_on_hand <= v.reorder_level).slice(0, 6).map(v => <div className="watch-row" key={v.id}><div><b>{v.products?.name ?? 'Product'} · {v.name}</b><small>{v.sku || 'No SKU'}</small></div><span className="stock-low">{v.quantity_on_hand} left</span></div>)}{!lowStock && <Empty text="No low-stock variants." />}</div></section>
   </>
