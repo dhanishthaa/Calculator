@@ -10,6 +10,10 @@ A source-based React and Supabase workspace for ISTH Fragrance. Currency values 
 
 Never put a Supabase service-role key in a browser environment. The application uses the authenticated user's publishable key and server-side row-level security policies.
 
+## GitHub Pages deployment
+
+`.github/workflows/pages.yml` builds the Vite app for the `/Calculator/` project-site path and deploys `dist/` to GitHub Pages. In the repository's **Settings → Secrets and variables → Actions → Variables**, define `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` using the Supabase project URL and its publishable key. These are frontend configuration values; never use a service-role key. If either variable is missing, the deployed app shows a setup message instead of connecting to Supabase.
+
 ## Database
 
 The additive migration in `supabase/migrations/20261229141705_business_operations_foundation.sql` extends the existing `products`, `invoices`, `invoice_lines`, and `business_settings` schema. It adds customers, product variants, suppliers, purchase orders/receipts, weighted-average inventory cost, stock movements, expenses, payments, accounting entries, audit records, idempotency, owner-gated RLS, and transactional sale/stock RPCs. Follow-up migrations explicitly restrict table grants and revoke anonymous execution of business RPCs; authenticated users retain only the direct writes needed by the current UI, while financial ledgers are read-only outside trusted functions.

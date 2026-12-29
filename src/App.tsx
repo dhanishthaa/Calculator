@@ -104,7 +104,7 @@ export default function App() {
   </div>
 }
 
-function Brand() { return <div className="brand-lockup"><img src="/brand/isth-logo.svg" alt="ISTH" /><span>BUSINESS<br />MANAGEMENT</span></div> }
+function Brand() { return <div className="brand-lockup"><img src={`${import.meta.env.BASE_URL}brand/isth-logo.svg`} alt="ISTH" /><span>BUSINESS<br />MANAGEMENT</span></div> }
 function SetupScreen() { return <main className="center-screen"><div className="notice-card"><Brand /><h1>Connect Supabase</h1><p>Add <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env.local</code>, then restart the dev server. Never use a service-role key in the browser.</p></div></main> }
 function Metric({ label, value, detail, icon: Icon, tone = '' }: {label:string;value:string;detail:string;icon:typeof Activity;tone?:string}) { return <div className="metric-card"><div className={`metric-icon ${tone}`}><Icon size={18} /></div><p>{label}</p><strong>{value}</strong><small>{detail}</small></div> }
 
