@@ -16,6 +16,15 @@ export function invoiceNumber(category: IsthCategory, value: string | Date, sequ
 }
 
 export type Visibility = 'visible' | 'hidden' | 'archived'
+
 export function reportable(visibility: Visibility, reportExcluded: boolean, cancelled: boolean): boolean {
   return visibility !== 'archived' && !reportExcluded && !cancelled
+}
+
+export type ReportControlState = { visibility_status?: Visibility | null; report_excluded?: boolean | null }
+export type ReportableInvoice = { cancelled_at?: string | null; report_excluded?: boolean | null }
+
+/** One policy shared by dashboards, calendars, customer metrics and ordinary reports. */
+export function isInvoiceReportable(invoice: ReportableInvoice, control?: ReportControlState | null): boolean {
+  return reportable(control?.visibility_status ?? 'visible', Boolean(control?.report_excluded || invoice.report_excluded), Boolean(invoice.cancelled_at))
 }

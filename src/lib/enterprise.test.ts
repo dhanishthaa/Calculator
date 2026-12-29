@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { financialYearCode, invoiceNumber, reportable } from './enterprise'
+import { financialYearCode, invoiceNumber, isInvoiceReportable, reportable } from './enterprise'
 
 describe('ISTH enterprise controls', () => {
   it('uses Indian financial-year boundaries', () => {
@@ -20,5 +20,9 @@ describe('ISTH enterprise controls', () => {
     expect(reportable('hidden', true, false)).toBe(false)
     expect(reportable('visible', false, true)).toBe(false)
     expect(reportable('archived', false, false)).toBe(false)
+    expect(isInvoiceReportable({ cancelled_at: null, report_excluded: false }, null)).toBe(true)
+    expect(isInvoiceReportable({ cancelled_at: null, report_excluded: false }, { visibility_status: 'archived' })).toBe(false)
+    expect(isInvoiceReportable({ cancelled_at: null, report_excluded: false }, { visibility_status: 'hidden', report_excluded: true })).toBe(false)
+    expect(isInvoiceReportable({ cancelled_at: '2026-06-01', report_excluded: false })).toBe(false)
   })
 })
