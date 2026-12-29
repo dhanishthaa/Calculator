@@ -1,42 +1,66 @@
 # ISTH Business Management System
 
-A source-based React and Supabase workspace for ISTH Fragrance. Currency values are represented in integer paise, and the database is the source of truth for stock and finalized invoices.
+A source-based React and Supabase workspace for ISTH Fragrance. Currency values are represented in integer paise, and the connected database remains the source of truth for stock, finalized invoices, payments, audit history, and invoice sequences.
 
 ## Run locally
 
 1. Install dependencies with `pnpm install`.
-2. Copy `.env.example` to `.env.local` and set the Supabase project URL and anon/publishable key.
+2. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
 3. Run `pnpm dev`.
 
-Never put a Supabase service-role key in a browser environment. The application uses the authenticated user's publishable key and server-side row-level security policies.
+Never put a Supabase service-role key in a browser environment. The application uses the authenticated user's publishable key and database-level row-level security.
+
+## Database migration order
+
+The repository uses additive, versioned migrations and does not reset or overwrite the connected business database:
+
+1. `20261229141705_business_operations_foundation.sql` — products, invoices, customers, variants, inventory, purchases, expenses, payments, accounting records, audit records, RLS, and the original atomic sale engine.
+2. `20261229142010_ledger_privilege_hardening.sql` — ledger grants and privilege restrictions.
+3. `20261229142105_function_privilege_hardening.sql` — function execution hardening.
+4. `20261229155950_controlled_backfill_guard.sql` — prerequisite guard for controlled historical metadata backfill.
+5. `20261229160000_enterprise_controls.sql` — enterprise invoice metadata, financial-year/category sequences, record controls, roles, backup history, controlled finalization, cancellation, visibility, and the invoice register.
+6. `20261229160500_security_followup.sql` — security-invoker invoice register, safe financial-year function search path, and client execute revocation for the internal allocator.
+
+The connected project is `dhanishthaa's Invoice Project` (`jsrskcoarlkxxtfbozpg`). Existing invoices, products, and identifiers are preserved. The database must be inspected and migration status verified before applying these migrations to another environment.
+
+## Security model
+
+Authenticated access is mapped to explicit workspace roles: owner, administrator, billing staff, inventory manager, accountant, and read-only viewer. RLS protects financial records, role assignments, audit logs, sequences, record controls, and backup history. Finalized invoice and line writes are intended to pass through controlled RPCs; the browser never generates invoice numbers and never receives a service-role credential. The private `invoice-private-assets` storage bucket remains private.
+
+The `invoice_register` view is security-invoker and anonymous SELECT is revoked. The internal `allocate_invoice_number(category, date)` function is not executable by clients; it is called by trusted database functions/triggers. Existing project-level security findings may still include inherited Supabase recommendations such as auth init-plan policy optimization and leaked-password protection configuration.
+
+## Financial operations
+
+- Amounts are persisted as integer paise.
+- Indian financial years run from 1 April through 31 March. For example, 1 April 2026 is FY `26`.
+- Category codes are `RT` Retail, `CG` Corporate Gifting, `EV` Event Gifting, `EX` Export, `SMP` Sample Orders, and `SH` Ship Pan India.
+- Database-issued numbers use `ISTH-CATEGORY-FY/SEQUENCE`, such as `ISTH-RT-26/0001`.
+- Sequences are atomic per financial year and category. Cancellation preserves the number and records the sequence event rather than reusing the number.
+- Billing stores transaction/sale date, payment date, creation timestamp, modification timestamp, and historical-inventory handling separately.
+- Finalization locks stock rows, validates availability, calculates discounts, allocates order-level discounts, snapshots cost, records stock/payment movements, and uses an idempotency key.
+- Hide/presentation visibility is separate from report exclusion. Restore is reversible. Finalized records are cancelled through a controlled workflow rather than casually deleted.
+- Weighted-average costing is active; FIFO is not enabled in this foundation.
+
+## Application architecture
+
+Supabase-specific reads and writes are centralized in `src/lib/repositories.ts`. Database-independent financial helpers are in `src/lib/money.ts` and `src/lib/enterprise.ts`. The UI includes Overview, Inventory, Billing, Sales Ledger, Financial Calendar, Reports, Expenses, Customers, and Settings/Data Management. This boundary makes a future PostgreSQL adapter or alternate repository practical without rewriting business calculations and page behavior.
+
+## Portable export and restore safety
+
+Owner-facing Settings supports complete JSON, XLSX, and ZIP exports. ZIP backups contain `metadata.json`, a README, and per-table JSON/CSV folders for products, variants, stock movements, invoices, lines, customers, suppliers, purchases, expenses, payments, accounting entries, sequence tables/events, audit logs, settings, categories, and record controls. Exports include archived and hidden data where the authenticated role can read it, record counts, application version, schema version, timestamp, and completion status. A `backup_history` record is written after a successful export.
+
+JSON and ZIP imports perform structure/table/metadata validation and show a count preview before any restoration. The UI deliberately does not silently overwrite production data. A full merge or restoration should be executed through a separately authorized server-side import operation with dependency ordering, duplicate/conflict review, explicit confirmation, totals/sequence validation, RLS tests, and attachment/authentication restoration handled separately.
 
 ## GitHub Pages deployment
 
-`.github/workflows/pages.yml` builds the Vite app for the `/Calculator/` project-site path and deploys `dist/` to GitHub Pages. In the repository's **Settings → Secrets and variables → Actions → Variables**, define `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` using the Supabase project URL and its publishable key. These are frontend configuration values; never use a service-role key. If either variable is missing, the deployed app shows a setup message instead of connecting to Supabase.
+`.github/workflows/pages.yml` builds the Vite app for the `/Calculator/` project-site path and deploys `dist/` to GitHub Pages. Define `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as repository Actions variables. These are frontend configuration values; never use a service-role key.
 
-## Database
+## Tests and verification
 
-The additive migration in `supabase/migrations/20261229141705_business_operations_foundation.sql` extends the existing `products`, `invoices`, `invoice_lines`, and `business_settings` schema. It adds customers, product variants, suppliers, purchase orders/receipts, weighted-average inventory cost, stock movements, expenses, payments, accounting entries, audit records, idempotency, owner-gated RLS, and transactional sale/stock RPCs. Follow-up migrations explicitly restrict table grants and revoke anonymous execution of business RPCs; authenticated users retain only the direct writes needed by the current UI, while financial ledgers are read-only outside trusted functions.
+- `pnpm test` runs integer-paise calculation tests plus financial-year boundary, category-number formatting, and hide/exclude/cancellation semantics.
+- `pnpm build` type-checks and bundles the frontend.
+- Live verification should confirm migration history, view security-invoker configuration, allocator privileges, RLS behavior for each role, preserved record counts, FY-transition numbering, concurrent allocation, cancellation stock reversal, and backup/import validation.
 
-The connected Supabase project is `dhanishthaa's Invoice Project` (`jsrskcoarlkxxtfbozpg`). The migration is intended for that project and does not drop existing tables or data. Admin access is gated by the existing active `admin_profiles` or `owner_access` rows. If no active admin mapping exists for the owner's Supabase Auth account, add it through a trusted administrative channel; do not make signup automatically grant admin rights.
+## Known limitations
 
-## Existing invoice generator
-
-`legacy/Calculatorrr/` preserves the supplied ZIP build, including its ISTH-branded invoice template, fonts, logo, PDF assets, and original compiled React/Vite bundles. The ZIP contained only compiled assets, not source code. Its key existing behaviors were reviewed: B2B/D2C price selection, catalogue editing, owner sign-in, invoice history, UPI QR, and a branded PDF limited to ten line items. The new app reuses the branding assets and offers the transactional data path; the legacy build remains available for reference and continuity.
-
-## Financial and inventory behavior
-
-- INR amounts are persisted as integer paise.
-- Sale finalization locks variant rows, validates available stock, calculates discounts, allocates order-level discount across lines, snapshots unit cost, records movements/payments, and finalizes the invoice atomically.
-- Duplicate submissions are protected by an idempotency key.
-- Direct changes to stock quantities/cost are blocked; use `adjust_inventory` or `receive_purchase_line`.
-- Weighted-average costing is active. FIFO is not enabled in this foundation.
-- Finalized invoice headers and lines are immutable. A controlled cancellation/credit-note workflow still needs to be implemented before those operations are available.
-
-## Current status and limitations
-
-This is a working foundation and core operations slice, not yet the complete enterprise scope described in the master prompt. The current UI covers authentication, overview, inventory, billing, sales, expenses, and customers. Supplier purchase entry/receipts, supplier payment settlement, cancellation/refunds, double-entry posting/financial statements, advanced report exports, PDF invoice rendering from the legacy template, AI assistant, backup/restore, role granularity, and broad test coverage remain follow-on work. No reports of those functions should be treated as complete.
-
-## Tests
-
-`pnpm test` runs unit tests for decimal-safe calculations and discount allocation. `pnpm build` type-checks and bundles the frontend.
+Supplier purchase UI, supplier payment settlement, full double-entry financial statements, PDF rendering from the legacy template, and a server-side merge/full-restoration import RPC remain separate follow-on work. The current import UI is intentionally a validated preview rather than a destructive production restore. Existing Supabase linter warnings unrelated to the new objects should be reviewed in the project dashboard before a production compliance sign-off.
