@@ -21,7 +21,7 @@ const dateLabel = (date: Date) => date.toISOString().slice(0, 10)
 const controlFor = (controls: RecordControl[], id: string) => controls.find(control => control.record_type === 'invoice' && control.record_id === id)
 const invoiceIsReportable = (invoice: Invoice, controls: RecordControl[]) => isInvoiceReportable(invoice, controlFor(controls, invoice.id))
 const percentForRpc = (value: string) => { const basisPoints = parsePercentBasisPoints(value || '0'); return `${Math.floor(basisPoints / 100)}.${String(basisPoints % 100).padStart(2, '0')}` }
-const getDeviceIdentifier = () => { const key = 'isth-device-identifier'; const existing = localStorage.getItem(key); if (existing) return existing; const value = crypto.randomUUID(); localStorage.setItem(key, value); return value }
+const getDeviceIdentifier = () => { const key = 'isth-device-identifier'; const existing = sessionStorage.getItem(key); if (existing) return existing; const value = crypto.randomUUID(); sessionStorage.setItem(key, value); return value }
 const browserName = () => { const ua = navigator.userAgent; return ua.includes('Edg/') ? 'Edge' : ua.includes('Chrome/') ? 'Chrome' : ua.includes('Firefox/') ? 'Firefox' : ua.includes('Safari/') ? 'Safari' : 'Browser' }
 
 export default function App() {
@@ -67,8 +67,44 @@ export default function App() {
   useEffect(() => {
     if (!session || !supabase) return
     const client = supabase
-    const heartbeat = window.setInterval(() => { void client.rpc('touch_my_session').then(async ({ data, error }) => { if (error || data !== true) { await client.auth.signOut({ scope: 'local' }); setSession(null); setAuthError('This session is no longer active. Please sign in again.') } }) }, 60_000)
-    return () => window.clearInterval(heartbeat)
+    let stopped = false
+    let activityTimer: number | undefined
+    const expire = async () => {
+      if (stopped) return
+      stopped = true
+      await client.rpc('revoke_my_session', { p_session_identifier: null })
+      await client.auth.signOut({ scope: 'local' })
+      setSession(null)
+      setAuthorized(false)
+      setAuthError('Your session has expired due to inactivity. Please log in again.')
+    }
+    const touch = () => {
+      window.clearTimeout(activityTimer)
+      activityTimer = window.setTimeout(() => {
+        void client.rpc('touch_my_session', { p_meaningful_activity: true }).then(({ data, error }) => {
+          if (error || data !== true) void expire()
+        })
+      }, 750)
+    }
+    const activityEvents = ['click', 'keydown', 'pointerdown', 'input', 'change', 'submit', 'scroll']
+    activityEvents.forEach(event => window.addEventListener(event, touch, { passive: true }))
+    const validate = () => { void client.rpc('validate_my_session').then(({ data, error }) => { if (error || data !== true) void expire() }) }
+    const validationTimer = window.setInterval(validate, 60_000)
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('isth-session-activity')
+    const broadcast = () => channel?.postMessage({ type: 'activity', at: Date.now() })
+    const onBroadcast = (event: MessageEvent<{ type?: string }>) => { if (event.data?.type === 'activity') touch() }
+    activityEvents.forEach(event => window.addEventListener(event, broadcast, { passive: true }))
+    channel?.addEventListener('message', onBroadcast)
+    validate()
+    return () => {
+      stopped = true
+      window.clearTimeout(activityTimer)
+      window.clearInterval(validationTimer)
+      activityEvents.forEach(event => window.removeEventListener(event, touch))
+      activityEvents.forEach(event => window.removeEventListener(event, broadcast))
+      channel?.removeEventListener('message', onBroadcast)
+      channel?.close()
+    }
   }, [session])
   const refresh = useCallback(async () => {
     if (!session || !authorized || !supabase) return

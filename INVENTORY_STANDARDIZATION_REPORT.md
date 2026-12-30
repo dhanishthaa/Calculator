@@ -95,3 +95,25 @@ The Manage menu contains:
 - `git diff --check`: passed.
 
 The connected Supabase project is currently inactive, so the migration was not applied to the live database from this environment. Live quantity reconciliation, RLS checks, and end-to-end Supabase workflow tests must run after the project is active. The migration is designed to stop on ambiguous duplicate or conflicting data rather than silently changing it.
+
+
+## Secure session and automatic logout implementation
+
+The existing Supabase Auth system remains in use. Browser authentication state now uses `sessionStorage` rather than persistent `localStorage`: refreshes and navigation retain the current tab session, while a normal browser shutdown clears the client-held session in browsers that clear session storage on shutdown. No service-role key or raw token is exposed to the frontend.
+
+The new migration `supabase/migrations/20261230200000_secure_session_timeout.sql` changes the backend session registry to a ten-hour inactivity window. `last_active_at` is updated only by the `touch_my_session(true)` RPC after meaningful frontend activity. The server-side `validate_my_session()` RPC lazily marks sessions expired, and `is_current_session_active()` rejects sessions older than ten hours. Existing role resolution and protected RPC/RLS access therefore deny expired sessions even if a stale page remains open.
+
+The frontend listens for meaningful clicks, keyboard input, pointer input, form interaction, navigation-related activity, and scrolling, debounces activity updates, validates the server session every minute, and synchronizes activity across authenticated tabs with `BroadcastChannel`. On expiry it revokes the registered session, signs out locally, clears the active application state, redirects to login, and displays: `Your session has expired due to inactivity. Please log in again.`
+
+### Session verification
+
+- Login, refresh, and navigation behavior: implementation verified by build and existing auth lifecycle review; live Supabase execution remains pending because the connected project is inactive.
+- Multiple-tab activity synchronization: implemented with `BroadcastChannel`; only the active tab's backend session is renewed.
+- Ten-hour inactivity: backend-enforced through `last_active_at`, `validate_my_session()`, and `is_current_session_active()`.
+- Expired protected API access: backend role/session checks return no active workspace role and protected data/RPC paths deny access.
+- Browser shutdown: session storage is used instead of persistent local storage. Browser behavior around session restoration can vary when a browser's session-restore feature intentionally restores tabs; this cannot be reliably overridden by a website.
+- `pnpm build`: passed.
+- `pnpm test`: passed, 20 tests across 5 files.
+- `git diff --check`: passed.
+
+Live migration application, authenticated browser automation, exact ten-hour clock testing, RLS verification, and post-migration quantity reconciliation still require the Supabase project to be active.
