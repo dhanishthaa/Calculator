@@ -15,9 +15,9 @@ describe('ISTH catalogue import source', () => {
     })
   })
 
-  it('leaves Sweet Seduction unpriced and does not invent a size', () => {
+  it('keeps Sweet Seduction as an unpriced 30ml variant', () => {
     const product = isthCatalogue.find(item => item.name === 'Sweet Seduction')
-    expect(product?.variants).toEqual([{ name: 'Size not specified', sizeMl: null, originalMrpRupees: null, category: 'PERFUME' }])
+    expect(product?.variants).toEqual([{ name: '30 ml', sizeMl: 30, originalMrpRupees: null, category: 'PERFUME' }])
   })
 
   it('keeps original MRPs from the source table for representative products and sizes', () => {
@@ -29,8 +29,8 @@ describe('ISTH catalogue import source', () => {
     expect(kawaii?.variants[0].originalMrpRupees).toBe(1699)
   })
 
-  it('generates deterministic, distinct SKUs per collection, product and size', () => {
-    expect(catalogueSku('NEW 26 COLLECTION', 'Hawas For Him', '6 ml')).toBe('ISTH-NEW26-HAWAS-FOR-HIM-6ML')
+  it('generates deterministic, distinct universal SKUs per product and size', () => {
+    expect(catalogueSku('NEW 26 COLLECTION', 'Hawas For Him', '6 ml')).toBe('ISTH-HH-122-P6')
     expect(catalogueSku('NEW 26 COLLECTION', 'Hawas For Him', '10 ml')).not.toBe(catalogueSku('NEW 26 COLLECTION', 'Hawas For Him', '6 ml'))
   })
 })

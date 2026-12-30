@@ -1,4 +1,4 @@
-export type InventoryCategory = 'PERFUME' | 'ML' | 'OIL'
+export type InventoryCategory = 'PERFUME' | 'OIL'
 
 export type CatalogueProduct = {
   name: string
@@ -54,7 +54,7 @@ export const isthCatalogue: CatalogueProduct[] = [
     name,
     collection: 'OLD 10 COLLECTION' as const,
     category: 'PERFUME' as const,
-    variants: [{ name: 'Size not specified', sizeMl: null, originalMrpRupees, category: 'PERFUME' as const }],
+    variants: [{ name: '30 ml', sizeMl: 30, originalMrpRupees, category: 'PERFUME' as const }],
   })),
   ...newProducts.map(([name, mrp50, mrp6, mrp10]) => ({
     name,
@@ -62,13 +62,13 @@ export const isthCatalogue: CatalogueProduct[] = [
     category: 'PERFUME' as const,
     variants: [
       { name: '50 ml', sizeMl: 50, originalMrpRupees: mrp50, category: 'PERFUME' as const },
-      { name: '6 ml', sizeMl: 6, originalMrpRupees: mrp6, category: 'ML' as const },
-      { name: '10 ml', sizeMl: 10, originalMrpRupees: mrp10, category: 'ML' as const },
+      { name: '6 ml', sizeMl: 6, originalMrpRupees: mrp6, category: 'PERFUME' as const },
+      { name: '10 ml', sizeMl: 10, originalMrpRupees: mrp10, category: 'PERFUME' as const },
     ],
   })),
 ]
 
-export const inventoryCategories: InventoryCategory[] = ['PERFUME', 'ML', 'OIL']
+export const inventoryCategories: InventoryCategory[] = ['PERFUME', 'OIL']
 
 export const catalogueImportSummary = {
   products: isthCatalogue.length,
@@ -84,11 +84,11 @@ export const catalogueImportSummary = {
   },
 }
 
-export function catalogueSku(collection: string, productName: string, variantName: string): string {
-  const code = collection.startsWith('OLD') ? 'OLD10' : 'NEW26'
-  const slug = (value: string) => value.toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '')
-  const variantCode = variantName === 'Size not specified' ? 'SIZE-UNSPECIFIED' : slug(variantName).replace(/-ML$/, 'ML')
-  return `ISTH-${code}-${slug(productName)}-${variantCode}`
+export function catalogueSku(_collection: string, productName: string, variantName: string): string {
+  const codes: Record<string, [string, number]> = { 'Kawaii Marshmallow': ['KM',111], 'First Love': ['FL',112], 'Cashmere Oud': ['CO',113], Orion: ['OR',114], "The Ocean's": ['TO',115], 'Velvet Night': ['VN',116], Imperial: ['IM',117], 'Northern Star': ['NS',118], 'Fiery Soul': ['FS',119], 'Sweet Seduction': ['SS',120], 'Vampire Blood': ['VB',121], 'Hawas For Him': ['HH',122], 'Hawas Ice': ['HI',123], 'Ultra Male': ['UM',124], 'Musk Berry': ['MB',125], 'Le Male Elixir': ['LE',126], 'Opium Green': ['OG',127], 'Club Intense': ['CI',128], 'Yara Lattafa': ['YL',129], 'Rose Oud': ['RO',130], 'Narciso For Her': ['NF',131], 'Gucci Flora': ['GF',132], 'PDM Delina': ['PD',133], 'Burberry Weekend': ['BW',134], 'Armani Code': ['AC',135], 'Stronger Amber': ['SA',136], 'Kenzo Flower': ['KF',137], 'Red Tobacco': ['RT',138], 'Gold Intense Oud': ['GI',139], 'Wicked Secret': ['WS',140], 'CK One': ['CK',141], Fahrenheit: ['FH',142], 'Reef Crystal': ['RC',143], 'Ruh Khus': ['RK',144], Bakhoor: ['BK',145], 'Hawaii Musk': ['HM',146] }
+  const [code, productId] = codes[productName] ?? ['XX', 999]
+  const size = variantName === 'Size not specified' ? 30 : Number(variantName.replace(/[^0-9.]/g, ''))
+  return `ISTH-${code}-${String(productId).padStart(3, '0')}-P${size}`
 }
 
 export function validateCatalogue(): string[] {

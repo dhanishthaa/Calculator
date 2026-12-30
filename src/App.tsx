@@ -7,7 +7,7 @@ import { isSupabaseConfigured, supabase } from './lib/supabase'
 import { isInvoiceReportable } from './lib/enterprise'
 import { backupCounts, collectBackup, downloadJsonBackup, downloadXlsxBackup, downloadZipBackup, readBackupFile, type BackupPayload } from './lib/backup'
 import { inventoryCategories } from './lib/catalogue'
-import { invoiceCategories, isCatalogueItemVisible, originalMrpPaise, rawClient, workspaceRepository, type Customer, type Expense, type FinancialIntegrityCheck, type HistoricalInventoryMethod, type Invoice, type RecordControl, type SequenceEvent, type Variant } from './lib/repositories'
+import { invoiceCategories, isCatalogueItemVisible, originalMrpPaise, rawClient, workspaceRepository, type Customer, type Expense, type FinancialIntegrityCheck, type HistoricalInventoryMethod, type Invoice, type ProductSummary, type RecordControl, type SequenceEvent, type Variant } from './lib/repositories'
 
 type Page = 'overview' | 'inventory' | 'billing' | 'sales' | 'calendar' | 'reports' | 'expenses' | 'customers' | 'settings'
 type CartLine = { variant: Variant; quantity: number; discountKind: DiscountKind; discountValue: string }
@@ -117,136 +117,70 @@ function Overview({ snapshot }: { snapshot: AppProps['snapshot'] }) {
 type AppProps = { snapshot: { variants: Variant[]; invoices: Invoice[]; expenses: Expense[]; customers: Customer[]; controls: RecordControl[]; sequenceEvents: SequenceEvent[]; categories: string[] }; refresh: () => Promise<void>; notice: (message: string) => void; search: string; setSearch: (value: string) => void }
 
 function Inventory({ snapshot, refresh, notice, search, setSearch, canManage, canPurge }: AppProps & { canManage: boolean; canPurge: boolean }) {
-  const emptyForm = { productId: null as string | null, variantId: null as string | null, productName: '', productCategory: 'PERFUME' as (typeof inventoryCategories)[number], collectionName: '', variantName: '', variantCategory: 'PERFUME' as (typeof inventoryCategories)[number], sizeMl: '', originalMrp: '', sku: '', reorderLevel: '0' }
-  const [form, setForm] = useState(emptyForm)
+  type InventoryForm = { productId: string | null; variantId: string | null; productName: string; description: string; fragranceCode: string; variantType: 'P' | 'O'; sizeMl: string; originalMrp: string; reorderLevel: string }
+  const emptyForm: InventoryForm = { productId: null, variantId: null, productName: '', description: '', fragranceCode: '', variantType: 'P', sizeMl: '', originalMrp: '', reorderLevel: '0' }
+  const [form, setForm] = useState<InventoryForm>(emptyForm)
+  const [formOpen, setFormOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [category, setCategory] = useState<(typeof inventoryCategories)[number]>('PERFUME')
-  const [collection, setCollection] = useState('all')
-  const [sizeFilter, setSizeFilter] = useState('all')
+  const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<'active' | 'hidden' | 'all'>('active')
-  const [sortBy, setSortBy] = useState<'name' | 'price' | 'stock'>('name')
-  const [lowStockOnly, setLowStockOnly] = useState(false)
-  const [busyId, setBusyId] = useState('')
-  const collections = [...new Set(snapshot.variants.filter(variant => variant.category === category).map(variant => variant.products?.collection_name).filter((value): value is string => Boolean(value)))].sort()
-  const sizes = [...new Set(snapshot.variants.filter(variant => variant.category === category).map(variant => variant.size_ml === null ? 'Size not specified' : `${variant.size_ml} ml`))].sort()
-  const filtered = snapshot.variants.filter(variant => {
-    const visible = isCatalogueItemVisible(variant, snapshot.controls)
-    const product = variant.products
-    const matchesStatus = statusFilter === 'all' || (statusFilter === 'active' ? visible : !visible)
-    const matchesCollection = collection === 'all' || product?.collection_name === collection
-    const matchesSize = sizeFilter === 'all' || (sizeFilter === 'Size not specified' ? variant.size_ml === null : `${variant.size_ml} ml` === sizeFilter)
-    const matchesLowStock = !lowStockOnly || variant.quantity_on_hand <= variant.reorder_level
-    const matchesSearch = `${product?.name ?? ''} ${variant.name} ${variant.sku ?? ''} ${product?.collection_name ?? ''}`.toLowerCase().includes(search.toLowerCase())
-    return variant.category === category && matchesStatus && matchesCollection && matchesSize && matchesLowStock && matchesSearch
-  }).sort((a, b) => sortBy === 'stock' ? a.quantity_on_hand - b.quantity_on_hand : sortBy === 'price' ? (originalMrpPaise(a) ?? Number.MAX_SAFE_INTEGER) - (originalMrpPaise(b) ?? Number.MAX_SAFE_INTEGER) : `${a.products?.name ?? ''} ${a.name}`.localeCompare(`${b.products?.name ?? ''} ${b.name}`))
+  const [variantFilter, setVariantFilter] = useState<'all' | 'P' | 'O' | 'low' | 'out' | 'missing'>('all')
+  const [sortBy, setSortBy] = useState<'name' | 'id' | 'price' | 'stock'>('name')
 
-  const edit = (variant: Variant) => setForm({
-    productId: variant.product_id, variantId: variant.id, productName: variant.products?.name ?? '',
-    productCategory: variant.products?.category ?? variant.category, collectionName: variant.products?.collection_name ?? '',
-    variantName: variant.name, variantCategory: variant.category, sizeMl: variant.size_ml === null ? '' : String(variant.size_ml),
-    originalMrp: variant.original_mrp === null ? '' : String(variant.original_mrp), sku: variant.sku ?? '', reorderLevel: String(variant.reorder_level),
-  })
-  const addVariant = (variant: Variant) => setForm({ ...emptyForm, productId: variant.product_id, productName: variant.products?.name ?? '', productCategory: variant.products?.category ?? variant.category, collectionName: variant.products?.collection_name ?? '', variantCategory: variant.category })
-  const save = async (event: FormEvent) => {
-    event.preventDefault()
-    setSaving(true)
-    try {
-      const pricePaise = form.originalMrp.trim() ? parseRupees(form.originalMrp) : null
-      const priceRupees = pricePaise === null ? null : pricePaise / 100
-      const size = form.sizeMl.trim() ? Number(form.sizeMl) : null
-      if (size !== null && (!Number.isFinite(size) || size <= 0)) throw new Error('Variant size must be a positive number of millilitres.')
-      if (Number(form.reorderLevel) < 0 || !Number.isInteger(Number(form.reorderLevel))) throw new Error('Stock threshold must be a non-negative whole number.')
-      const result = await workspaceRepository.saveCatalogueVariant({
-        productId: form.productId, productName: form.productName.trim(), productCategory: form.productCategory,
-        collectionName: form.collectionName.trim() || null, variantId: form.variantId, variantName: form.variantName.trim(),
-        variantCategory: form.variantCategory, sizeMl: size, originalMrp: priceRupees, sku: form.sku.trim() || null,
-        reorderLevel: Number(form.reorderLevel),
+  const productMap = new Map<string, ProductSummary>()
+  snapshot.variants.forEach(variant => { if (variant.products) productMap.set(variant.product_id, variant.products) })
+  const productRows = [...productMap.values()]
+    .map(product => ({ product, variants: snapshot.variants.filter(variant => variant.product_id === product.id) }))
+    .filter(({ product, variants }) => {
+      const productHidden = snapshot.controls.some(control => control.record_type === 'product' && control.record_id === product.id && control.visibility_status !== 'visible') || !product.active || Boolean(product.archived_at)
+      const statusMatch = statusFilter === 'all' || (statusFilter === 'active' ? !productHidden : productHidden)
+      const variantMatch = variantFilter === 'all' || variants.some(variant => {
+        const type = variant.variant_type ?? (variant.category === 'OIL' ? 'O' : 'P')
+        return variantFilter === type || (variantFilter === 'low' && variant.quantity_on_hand <= variant.reorder_level) || (variantFilter === 'out' && variant.quantity_on_hand === 0) || (variantFilter === 'missing' && originalMrpPaise(variant) === null)
       })
-      setForm(emptyForm)
-      notice(`Supabase saved ${result.product_name} · ${result.variant_name}.`)
-      await refresh()
-    } catch (error) { notice(error instanceof Error ? error.message : 'Catalogue save failed; no successful change was reported.') }
+      const haystack = `${product.name} ${product.product_code ?? ''} ${product.fragrance_code ?? ''} ${variants.map(variant => `${variant.sku ?? ''} ${variant.size_ml ?? ''}`).join(' ')}`.toLowerCase()
+      return statusMatch && variantMatch && haystack.includes(search.toLowerCase())
+    })
+    .sort((a, b) => sortBy === 'id' ? (a.product.product_code ?? 9999) - (b.product.product_code ?? 9999) : sortBy === 'price' ? Math.min(...a.variants.map(variant => originalMrpPaise(variant) ?? Number.MAX_SAFE_INTEGER)) - Math.min(...b.variants.map(variant => originalMrpPaise(variant) ?? Number.MAX_SAFE_INTEGER)) : sortBy === 'stock' ? a.variants.reduce((sum, variant) => sum + variant.quantity_on_hand, 0) - b.variants.reduce((sum, variant) => sum + variant.quantity_on_hand, 0) : a.product.name.localeCompare(b.product.name))
+
+  const beginForm = (variant: Variant | null, product: NonNullable<Variant['products']> | null, variantType: 'P' | 'O' = 'P') => {
+    setForm(variant ? { productId: variant.product_id, variantId: variant.id, productName: product?.name ?? '', description: product?.description ?? '', fragranceCode: product?.fragrance_code ?? '', variantType: variant.variant_type ?? (variant.category === 'OIL' ? 'O' : 'P'), sizeMl: variant.size_ml === null ? '' : String(variant.size_ml), originalMrp: variant.original_mrp === null ? '' : String(variant.original_mrp), reorderLevel: String(variant.reorder_level) } : { ...emptyForm, productId: product?.id ?? null, productName: product?.name ?? '', description: product?.description ?? '', fragranceCode: product?.fragrance_code ?? '', variantType })
+    setFormOpen(true)
+    setOpenMenu(null)
+  }
+  const save = async (event: FormEvent) => {
+    event.preventDefault(); setSaving(true)
+    try {
+      const size = Number(form.sizeMl); if (!Number.isInteger(size) || size <= 0) throw new Error('Size must be a positive whole number of millilitres.')
+      const reorder = Number(form.reorderLevel); if (!Number.isInteger(reorder) || reorder < 0) throw new Error('Minimum stock must be a non-negative whole number.')
+      const mrp = form.originalMrp.trim() ? parseRupees(form.originalMrp) / 100 : null
+      const result = await workspaceRepository.saveUnifiedCatalogueVariant({ productId: form.productId, productName: form.productName.trim(), description: form.description.trim(), fragranceCode: form.fragranceCode.trim(), variantId: form.variantId, variantType: form.variantType, sizeMl: size, originalMrp: mrp, reorderLevel: reorder })
+      notice(`Supabase saved ${result.sku}.`); setForm(emptyForm); setFormOpen(false); await refresh()
+    } catch (error) { notice(error instanceof Error ? error.message : 'Inventory save failed; no successful change was reported.') }
     finally { setSaving(false) }
   }
   const stock = async (variant: Variant) => {
-    const quantity = window.prompt(`Stock adjustment for ${variant.products?.name ?? ''} ${variant.name}. Use a negative number to reduce.`)
+    const quantity = window.prompt(`Stock change for ${variant.products?.name ?? 'product'} ${variant.name}. Enter a positive receipt or negative adjustment:`)
     if (!quantity) return
-    const delta = Number(quantity)
-    if (!Number.isSafeInteger(delta) || !delta) { notice('Enter a non-zero whole number.'); return }
-    const reason = window.prompt('Reason for this stock movement:')
-    if (!reason?.trim()) { notice('A reason is required.'); return }
-    let cost = 0
-    if (delta > 0) {
-      const entered = window.prompt('Unit cost in INR (blank keeps current average):') ?? ''
-      if (entered) { try { cost = parseRupees(entered) } catch (error) { notice(error instanceof Error ? error.message : 'Invalid cost.'); return } }
-    }
-    try { await workspaceRepository.adjustInventory(variant.id, delta, reason.trim(), delta > 0 ? 'opening_stock' : 'adjustment', cost); notice('Supabase confirmed the audited stock movement.'); await refresh() }
-    catch (error) { notice(error instanceof Error ? error.message : 'Stock adjustment failed; no success was reported.') }
+    const delta = Number(quantity); if (!Number.isSafeInteger(delta) || !delta) { notice('Enter a non-zero whole number.'); return }
+    const movement = window.prompt('Movement type: purchase_received, customer_return, damaged, sample, giveaway, or adjustment', 'adjustment') || 'adjustment'
+    const allowed = ['purchase_received', 'customer_return', 'damaged', 'sample', 'giveaway', 'adjustment']; if (!allowed.includes(movement)) { notice('Unsupported stock movement type.'); return }
+    const reason = window.prompt('Reason for this stock movement:'); if (!reason?.trim()) return
+    try { await workspaceRepository.adjustInventory(variant.id, delta, reason.trim(), movement, 0); notice('Supabase confirmed the stock movement.'); await refresh() } catch (error) { notice(error instanceof Error ? error.message : 'Stock update failed; no success was reported.') }
   }
-  const toggleVisibility = async (variant: Variant) => {
-    const productControl = snapshot.controls.find(control => control.record_type === 'product' && control.record_id === variant.product_id)
-    const variantControl = snapshot.controls.find(control => control.record_type === 'product_variant' && control.record_id === variant.id)
-    const recordType = productControl ? 'product' : variantControl ? 'product_variant' : 'product'
-    const recordId = recordType === 'product' ? variant.product_id : variant.id
-    const hidden = !isCatalogueItemVisible(variant, snapshot.controls)
-    const reason = window.prompt(`${hidden ? 'Restore' : 'Hide'} ${variant.products?.name ?? 'product'}${hidden ? '' : ' from inventory and billing'}; enter a reason:`)
-    if (!reason?.trim()) return
-    setBusyId(variant.id)
-    try { await workspaceRepository.setCatalogueVisibility(recordType, recordId, hidden ? 'visible' : 'hidden', reason.trim()); notice(hidden ? 'Product restored in Supabase.' : 'Product hidden in Supabase; the database record was retained.'); await refresh() }
-    catch (error) { notice(error instanceof Error ? error.message : 'Visibility update failed; no success was reported.') }
-    finally { setBusyId('') }
+  const toggleProduct = async (product: NonNullable<Variant['products']>) => {
+    const hidden = snapshot.controls.some(control => control.record_type === 'product' && control.record_id === product.id && control.visibility_status !== 'visible') || !product.active
+    const reason = window.prompt(`${hidden ? 'Restore' : 'Hide'} ${product.name}. Enter a reason:`); if (!reason?.trim()) return
+    try { await workspaceRepository.setCatalogueVisibility('product', product.id, hidden ? 'visible' : 'hidden', reason.trim()); notice(hidden ? 'Product restored in Supabase.' : 'Product hidden from inventory and billing.'); await refresh() } catch (error) { notice(error instanceof Error ? error.message : 'Visibility update failed; no success was reported.') }
   }
-  const purge = async (variant: Variant) => {
-    const name = variant.products?.name ?? 'Product'
-    if (!window.confirm(`Permanently delete ${name} and its variants from Supabase? This is permitted only when every variant has zero stock and no invoice, purchase, movement, or cost history. Historical financial records are never deleted.`)) return
-    const confirmation = window.prompt(`Type the exact product name to confirm deletion:\n${name}`)
-    if (confirmation === null) return
-    try { const result = await workspaceRepository.purgeCatalogueProduct(variant.product_id, confirmation); if (!result.deleted) throw new Error('The database did not confirm deletion.'); notice(`Supabase confirmed deletion of ${result.product_name} and ${result.variant_count} variants.`); await refresh() }
-    catch (error) { notice(error instanceof Error ? error.message : 'Permanent deletion failed; the original record was retained.') }
+  const purge = async (product: NonNullable<Variant['products']>) => {
+    if (!window.confirm(`Permanently delete ${product.name}? This is allowed only when the database confirms no invoice, stock, purchase, movement, or cost history.`)) return
+    const confirmation = window.prompt(`Type the exact product name to confirm deletion:\n${product.name}`); if (confirmation === null) return
+    try { const result = await workspaceRepository.purgeCatalogueProduct(product.id, confirmation); if (!result.deleted) throw new Error('The database did not confirm deletion.'); notice(`Supabase confirmed deletion of ${result.product_name}.`); await refresh() } catch (error) { notice(error instanceof Error ? error.message : 'Permanent deletion failed; the original record was retained.') }
   }
+  const cell = (variants: Variant[], type: 'P' | 'O', product: NonNullable<Variant['products']>) => { const items = variants.filter(variant => (variant.variant_type ?? (variant.category === 'OIL' ? 'O' : 'P')) === type); return <div className="catalogue-cell">{items.map(variant => <div className="catalogue-variant" key={variant.id}><div><b>{variant.size_ml}ml</b><small>{originalMrpPaise(variant) === null ? 'Price not configured' : formatINR(originalMrpPaise(variant) as number)} · Stock {variant.quantity_on_hand}</small><small>{variant.sku || 'SKU pending'}{variant.quantity_on_hand <= variant.reorder_level ? ' · Low stock' : ''}</small></div><button className="small-btn" disabled={!canManage} onClick={() => beginForm(variant, product)}>Edit</button></div>)}{!items.length && <button className="add-size" disabled={!canManage} onClick={() => beginForm(null, product, type)}>+ Add size</button>}</div> }
 
-  return <>
-    <Intro title="Inventory catalogue" text="Live Supabase records; original MRP is immutable during billing, discounts are recorded separately." action={<div className="search-box"><Search size={16} /><input placeholder="Search product, variant, SKU or collection" value={search} onChange={event => setSearch(event.target.value)} /></div>} />
-    <div className="inventory-tabs" role="tablist" aria-label="Inventory category">
-      {inventoryCategories.map(item => <button key={item} type="button" role="tab" aria-selected={category === item} className={category === item ? 'selected' : ''} onClick={() => { setCategory(item); setCollection('all'); setSizeFilter('all'); setForm({ ...emptyForm, productCategory: item, variantCategory: item }) }}>{item}</button>)}
-    </div>
-    <div className="inventory-filters">
-      <label>Collection<select value={collection} onChange={event => setCollection(event.target.value)}><option value="all">All collections</option>{collections.map(item => <option key={item}>{item}</option>)}</select></label>
-      <label>Variant<select value={sizeFilter} onChange={event => setSizeFilter(event.target.value)}><option value="all">All variants</option>{sizes.map(item => <option key={item}>{item}</option>)}</select></label>
-      <label>Display<select value={statusFilter} onChange={event => setStatusFilter(event.target.value as typeof statusFilter)}><option value="active">Active</option><option value="hidden">Hidden</option><option value="all">All</option></select></label>
-      <label>Sort by<select value={sortBy} onChange={event => setSortBy(event.target.value as typeof sortBy)}><option value="name">Product name</option><option value="price">Original MRP</option><option value="stock">Stock quantity</option></select></label>
-      <label className="inventory-check"><input type="checkbox" checked={lowStockOnly} onChange={event => setLowStockOnly(event.target.checked)} /> Low stock only</label>
-    </div>
-    <div className="panel table-panel"><Table><thead><tr><th>Product / variant</th><th>Collection</th><th>SKU</th><th>Original MRP</th><th>Available stock</th><th>Threshold</th><th>Status</th><th>Actions</th></tr></thead><tbody>
-      {filtered.map(variant => {
-        const visible = isCatalogueItemVisible(variant, snapshot.controls)
-        const price = originalMrpPaise(variant)
-        return <tr key={variant.id}>
-          <td><b>{variant.products?.name ?? '—'}</b><small className="cell-sub">{variant.category} · {variant.name}{variant.size_ml ? ` · ${variant.size_ml} ml` : ''}</small></td>
-          <td>{variant.products?.collection_name ?? '—'}</td><td>{variant.sku || '—'}</td>
-          <td>{price === null ? <span className="status-badge hidden">Price Not Configured</span> : formatINR(price)}</td>
-          <td><span className={variant.quantity_on_hand <= variant.reorder_level ? 'stock-low' : 'stock-ok'}>{variant.quantity_on_hand}</span></td><td>{variant.reorder_level}</td>
-          <td><span className={`status-badge ${visible ? 'issued' : 'hidden'}`}>{visible ? 'Active' : 'Hidden'}</span></td>
-          <td className="row-actions">{canManage && <><button className="small-btn" onClick={() => edit(variant)}>Edit</button><button className="small-btn" onClick={() => addVariant(variant)}>Add variant</button><button className="small-btn" onClick={() => void stock(variant)}>Update stock</button><button className="small-btn" disabled={busyId === variant.id} onClick={() => void toggleVisibility(variant)}>{visible ? 'Hide product' : 'Restore'}</button></>}{canPurge && <button className="small-btn danger-btn" onClick={() => void purge(variant)}>Permanent delete</button>}</td>
-        </tr>
-      })}
-    </tbody></Table>{!filtered.length && <Empty text={category === 'OIL' ? 'No oil products yet. Add oil products and original MRPs when available.' : 'No products match these catalogue filters.'} />}</div>
-    <div className="panel form-panel"><div className="panel-head"><div><h3>{form.variantId ? 'Edit product variant' : form.productId ? 'Add a product variant' : 'Add a product'}</h3><p>Every save is confirmed by Supabase. New items start at zero stock; use the audited stock action to record quantities.</p></div><PackagePlus size={18} /></div>
-      <form className="form-grid catalogue-form" onSubmit={save}>
-        <label>Product name<input required maxLength={180} value={form.productName} onChange={event => setForm({ ...form, productName: event.target.value })} /></label>
-        <label>Product category<select value={form.productCategory} onChange={event => setForm({ ...form, productCategory: event.target.value as typeof form.productCategory })}>{inventoryCategories.map(item => <option key={item}>{item}</option>)}</select></label>
-        <label>Collection<input maxLength={120} placeholder="e.g. NEW 26 COLLECTION" value={form.collectionName} onChange={event => setForm({ ...form, collectionName: event.target.value })} /></label>
-        <label>Variant name<input required maxLength={100} placeholder="e.g. 10 ml" value={form.variantName} onChange={event => setForm({ ...form, variantName: event.target.value })} /></label>
-        <label>Variant category<select value={form.variantCategory} onChange={event => setForm({ ...form, variantCategory: event.target.value as typeof form.variantCategory })}>{inventoryCategories.map(item => <option key={item}>{item}</option>)}</select></label>
-        <label>Size (ml)<input inputMode="decimal" placeholder="Leave blank when not specified" value={form.sizeMl} onChange={event => setForm({ ...form, sizeMl: event.target.value })} /></label>
-        <label>Original MRP (₹)<input inputMode="decimal" placeholder="Leave blank until confirmed" value={form.originalMrp} onChange={event => setForm({ ...form, originalMrp: event.target.value })} /></label>
-        <label>SKU<input maxLength={120} value={form.sku} onChange={event => setForm({ ...form, sku: event.target.value })} /></label>
-        <label>Low-stock threshold<input type="number" min="0" step="1" value={form.reorderLevel} onChange={event => setForm({ ...form, reorderLevel: event.target.value })} /></label>
-        <div className="catalogue-form-actions"><button className="primary" disabled={saving || !canManage}>{saving ? 'Saving to Supabase…' : canManage ? 'Save catalogue record' : 'Inventory role required'}</button>{form.variantId && <button type="button" className="secondary" onClick={() => setForm(emptyForm)}>Cancel edit</button>}</div>
-      </form>
-      {!canManage && <p className="helper">Only authorized owners, administrators, and inventory managers can manage catalogue records.</p>}
-    </div>
-  </>
+  return <><Intro title="Unified inventory catalogue" text="One fragrance per row. Perfume and oil sizes remain independent variants with backend-generated SKUs." action={<div className="search-box"><Search size={16} /><input placeholder="Search product, ID, code, SKU or size" value={search} onChange={event => setSearch(event.target.value)} /></div>} /><div className="inventory-toolbar"><label>Status<select value={statusFilter} onChange={event => setStatusFilter(event.target.value as typeof statusFilter)}><option value="active">Active products</option><option value="hidden">Hidden products</option><option value="all">All products</option></select></label><label>Filter<select value={variantFilter} onChange={event => setVariantFilter(event.target.value as typeof variantFilter)}><option value="all">All variants</option><option value="P">Perfume variants</option><option value="O">Oil variants</option><option value="low">Low stock</option><option value="out">Out of stock</option><option value="missing">Missing prices</option></select></label><label>Sort<select value={sortBy} onChange={event => setSortBy(event.target.value as typeof sortBy)}><option value="name">Product name</option><option value="id">Product ID</option><option value="price">Original MRP</option><option value="stock">Stock quantity</option></select></label>{canManage && <button className="primary" onClick={() => beginForm(null, null, 'P')}>Add product</button>}</div><div className="panel table-panel unified-inventory"><Table><thead><tr><th>PRODUCT</th><th>PERFUME</th><th>OIL</th><th>ACTIONS</th></tr></thead><tbody>{productRows.map(({ product, variants }) => <tr key={product.id}><td><b>{product.name}</b><small className="cell-sub">ID {product.product_code ? String(product.product_code).padStart(3, '0') : '—'} · {product.fragrance_code || 'Code pending'}</small></td><td>{cell(variants, 'P', product)}</td><td>{cell(variants, 'O', product)}</td><td className="manage-cell"><button className="small-btn manage-button" onClick={() => setOpenMenu(openMenu === product.id ? null : product.id)}>Manage</button>{openMenu === product.id && <div className="manage-menu"><button onClick={() => beginForm(variants[0] ?? null, product)}>Edit Product</button><button onClick={() => beginForm(null, product, 'P')}>Manage Variants</button><button onClick={() => variants[0] && void stock(variants[0])}>Update Stock</button><button onClick={() => void toggleProduct(product)}>{snapshot.controls.some(control => control.record_type === 'product' && control.record_id === product.id && control.visibility_status !== 'visible') ? 'Restore Product' : 'Hide Product'}</button>{canPurge && <button className="danger-btn" onClick={() => void purge(product)}>Permanent Delete</button>}</div>}</td></tr>)}</tbody></Table>{!productRows.length && <Empty text="No products match these filters." />}</div>{formOpen && <div className="panel form-panel unified-editor"><div className="panel-head"><div><p className="eyebrow">INVENTORY EDITOR</p><h3>{form.variantId ? 'Edit variant' : form.productId ? 'Manage variants' : 'Add product'}</h3><p>Changes are saved through the protected Supabase function. Stock quantity is never edited here.</p></div><button className="secondary" onClick={() => { setFormOpen(false); setForm(emptyForm) }}>Close</button></div><form className="form-grid" onSubmit={save}><label>Product name<input required value={form.productName} onChange={event => setForm({ ...form, productName: event.target.value })} /></label><label>Fragrance code<input required maxLength={2} value={form.fragranceCode} onChange={event => setForm({ ...form, fragranceCode: event.target.value.toUpperCase() })} /></label><label className="full-span">Product information<textarea value={form.description} onChange={event => setForm({ ...form, description: event.target.value })} /></label><label>Variant type<select value={form.variantType} onChange={event => setForm({ ...form, variantType: event.target.value as 'P' | 'O' })}><option value="P">P · Perfume</option><option value="O">O · Perfume Oil</option></select></label><label>Size (ml)<input required type="number" min="1" step="1" value={form.sizeMl} onChange={event => setForm({ ...form, sizeMl: event.target.value })} /></label><label>Original MRP (₹)<input inputMode="decimal" placeholder="Leave blank until supplied" value={form.originalMrp} onChange={event => setForm({ ...form, originalMrp: event.target.value })} /></label><label>Minimum stock<input required type="number" min="0" step="1" value={form.reorderLevel} onChange={event => setForm({ ...form, reorderLevel: event.target.value })} /></label><div className="form-submit-row"><button className="primary" disabled={saving || !canManage}>{saving ? 'Saving…' : 'Save to Supabase'}</button><span className="helper">SKU is generated by the database.</span></div></form></div>}</>
 }
 
 function Billing({ snapshot, refresh, notice }: AppProps) {

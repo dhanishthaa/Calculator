@@ -14,13 +14,14 @@ export const invoiceCategories: Array<{ code: InvoiceCategoryCode; label: string
   { code: 'SH', label: 'Ship Pan India', description: 'Online orders shipped across India' },
 ]
 
-export type ProductSummary = { id: string; name: string; category: InventoryCategory; collection_name: string | null; active: boolean; archived_at: string | null }
+export type ProductSummary = { id: string; name: string; category: InventoryCategory; collection_name: string | null; product_code: number | null; fragrance_code: string | null; description: string | null; active: boolean; archived_at: string | null }
 export type Variant = {
   id: string
   product_id: string
   name: string
   sku: string | null
   category: InventoryCategory
+  variant_type: 'P' | 'O' | null
   size_ml: number | null
   original_mrp: number | string | null
   mrp_paise: number | null
@@ -75,7 +76,7 @@ export const workspaceRepository = {
   async load(): Promise<WorkspaceSnapshot> {
     const db = client()
     const [variants, invoices, expenses, customers, controls, sequenceEvents, categories] = await Promise.all([
-      db.from('product_variants').select('id,product_id,name,sku,category,size_ml,original_mrp,mrp_paise,b2b_price_paise,d2c_price_paise,average_cost_paise,quantity_on_hand,reorder_level,is_active,products(id,name,category,collection_name,active,archived_at)').order('name').limit(5000),
+      db.from('product_variants').select('id,product_id,name,sku,category,variant_type,size_ml,original_mrp,mrp_paise,b2b_price_paise,d2c_price_paise,average_cost_paise,quantity_on_hand,reorder_level,is_active,products(id,name,category,collection_name,product_code,fragrance_code,description,active,archived_at)').order('name').limit(5000),
       db.from('invoices').select('id,invoice_number,invoice_category_code,financial_year_code,invoice_sequence_number,customer_id,customer_name,customer_phone,customer_email,customer_type,grand_total_paise,discount_total_paise,amount_paid_paise,payment_status,payment_method,invoice_date,actual_sale_date,payment_date,created_at,modified_at,cogs_paise,gross_profit_paise,status,cancelled_at,cancellation_reason,historical_entry,historical_inventory_method,inventory_applied,report_excluded').order('actual_sale_date', { ascending: false }).limit(5000),
       db.from('expenses').select('id,title,category,amount_paise,expense_date,vendor,payment_method,created_at').is('reversed_at', null).order('expense_date', { ascending: false }).limit(5000),
       db.from('customers').select('id,name,phone,email,created_at').is('archived_at', null).order('created_at', { ascending: false }).limit(5000),
@@ -129,6 +130,21 @@ export const workspaceRepository = {
     })
     if (error) throw error
     return data as { product_id: string; variant_id: string; product_name: string; variant_name: string; original_mrp: number | null }
+  },
+  async saveUnifiedCatalogueVariant(input: { productId: string | null; productName: string; description: string; fragranceCode: string; variantId: string | null; variantType: 'P' | 'O'; sizeMl: number; originalMrp: number | null; reorderLevel: number }) {
+    const { data, error } = await client().rpc('save_unified_catalogue_variant', {
+      p_product_id: input.productId,
+      p_product_name: input.productName,
+      p_description: input.description || null,
+      p_fragrance_code: input.fragranceCode || null,
+      p_variant_id: input.variantId,
+      p_variant_type: input.variantType,
+      p_size_ml: input.sizeMl,
+      p_original_mrp: input.originalMrp,
+      p_reorder_level: input.reorderLevel,
+    })
+    if (error) throw error
+    return data as { product_id: string; variant_id: string; product_code: number; fragrance_code: string; sku: string }
   },
   async cancelInvoice(recordId: string, reason: string) {
     const { error } = await client().rpc('cancel_invoice', { p_invoice_id: recordId, p_reason: reason })
