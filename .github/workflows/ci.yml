@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_note:
+        description: 'Optional note for this manual verification run'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -20,6 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Show manual run note
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_note != '' }}
+        run: echo "Manual run note: ${{ inputs.run_note }}"
+
       - name: Check out repository
         uses: actions/checkout@v4
 

@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      deploy_note:
+        description: 'Optional note for this manual Pages deployment'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -20,6 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - name: Show manual deployment note
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_note != '' }}
+        run: echo "Manual deployment note: ${{ inputs.deploy_note }}"
+
       - name: Check out repository
         uses: actions/checkout@v4
 
